@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=SignMate
+Comment=USB ve Bluetooth token ile elektronik imza
+Comment[en]=Electronic signature with USB and Bluetooth tokens
+Exec=signmate
+Icon=signmate
+Categories=Utility;Security;
+Terminal=false
+StartupNotify=false

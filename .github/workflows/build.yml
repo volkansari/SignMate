@@ -1,0 +1,103 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, target: x86_64-pc-windows-msvc }
+          - { arch: x86, target: i686-pc-windows-msvc }
+          - { arch: arm64, target: aarch64-pc-windows-msvc }
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal && rustup default stable && rustup target add ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with: { key: "${{ matrix.target }}" }
+      - if: matrix.arch != 'arm64'
+        run: cargo test --locked --target ${{ matrix.target }}
+      - run: cargo build --locked --release --target ${{ matrix.target }}
+      - name: Kurulum paketi
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          $v = (Select-String '^version = "(.*)"' Cargo.toml).Matches[0].Groups[1].Value
+          $exe = "target\${{ matrix.target }}\release\signmate.exe"
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DVersion=$v" "/DArch=${{ matrix.arch }}" "/DExe=..\$exe" packaging\signmate.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Compress-Archive $exe, LICENSE "dist\SignMate-$v-windows-${{ matrix.arch }}.zip"
+      - uses: actions/upload-artifact@v7
+        with: { name: "windows-${{ matrix.arch }}", path: dist/SignMate-*, if-no-files-found: error }
+
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, os: ubuntu-24.04 }
+          - { arch: arm64, os: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libayatana-appindicator3-dev libpcsclite-dev libdbus-1-dev libudev-dev libxkbcommon-dev softhsm2 openssl
+          rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked
+      - name: SoftHSM ile uçtan uca imza
+        run: |
+          mkdir -p "$RUNNER_TEMP/tokens"
+          echo "directories.tokendir = $RUNNER_TEMP/tokens" > "$RUNNER_TEMP/softhsm2.conf"
+          export SOFTHSM2_CONF="$RUNNER_TEMP/softhsm2.conf"
+          export SIGNMATE_TEST_MODULE=/usr/lib/softhsm/libsofthsm2.so SIGNMATE_HOME="$RUNNER_TEMP/home"
+          cargo test --locked -- --ignored
+      - run: cargo build --locked --release
+      - name: Paketle
+        run: |
+          cargo install cargo-deb --locked
+          mkdir -p dist
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          cargo deb --no-build --output "dist/SignMate-$v-linux-${{ matrix.arch }}.deb"
+          tar -czf "dist/SignMate-$v-linux-${{ matrix.arch }}.tar.gz" LICENSE -C packaging signmate.desktop -C ../target/release signmate
+      - uses: actions/upload-artifact@v7
+        with: { name: "linux-${{ matrix.arch }}", path: dist/SignMate-*, if-no-files-found: error }
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal && rustup default stable && rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked
+      - run: cargo build --locked --release --target aarch64-apple-darwin --target x86_64-apple-darwin
+        env: { MACOSX_DEPLOYMENT_TARGET: "11.0" }
+      - run: sh packaging/macos.sh "$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+      - uses: actions/upload-artifact@v7
+        with: { name: macos, path: dist/SignMate-*, if-no-files-found: error }
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, linux, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with: { path: dist, merge-multiple: true }
+      - run: cd dist && sha256sum SignMate-* > SHA256SUMS
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "SignMate $GITHUB_REF_NAME" --generate-notes
+        env: { GH_TOKEN: "${{ github.token }}" }

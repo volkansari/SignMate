@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SignMate sınama sayfası</title>
+<style>
+  :root { color-scheme: light dark; --a: #0f62c4; }
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 720px; margin: 0 auto; padding: 24px 16px; }
+  fieldset { border: 1px solid #8886; border-radius: 8px; margin: 0 0 16px; padding: 12px 16px 16px; }
+  legend { font-weight: 600; padding: 0 6px; }
+  label { display: block; margin: 8px 0 4px; }
+  textarea, select, input[type=file] { font: inherit; width: 100%; box-sizing: border-box; }
+  button { font: inherit; padding: 8px 16px; margin: 12px 8px 0 0; border-radius: 6px; border: 1px solid var(--a); background: var(--a); color: #fff; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #8882; padding: 12px; border-radius: 8px; max-height: 320px; overflow: auto; }
+</style>
+</head>
+<body>
+<h1>SignMate sınama sayfası</h1>
+<p id="status" role="status">Ajan aranıyor…</p>
+
+<fieldset>
+  <legend>Sertifikalar</legend>
+  <button id="list">Sertifikaları listele</button>
+  <label for="cert">Kullanılacak sertifika</label>
+  <select id="cert"><option value="">İmza penceresinde seçilsin</option></select>
+</fieldset>
+
+<fieldset>
+  <legend>İmzala</legend>
+  <label for="text">Metin</label>
+  <textarea id="text" rows="3">Merhaba e-imza</textarea>
+  <label for="file">ya da dosya</label>
+  <input id="file" type="file" multiple>
+  <label for="format">Biçim</label>
+  <select id="format">
+    <option value="cades">CAdES-BES, ayrık (.p7s)</option>
+    <option value="attached">CAdES-BES, içerik dahil (.p7m)</option>
+    <option value="raw">Ham imza</option>
+  </select>
+  <button id="sign">İmzala</button>
+</fieldset>
+
+<div id="links"></div>
+<pre id="out" hidden></pre>
+
+<script src="/signmate.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const sm = new SignMate({ urls: [location.origin] });
+const show = (v) => { $("out").hidden = false; $("out").textContent = typeof v === "string" ? v : JSON.stringify(v, null, 2); };
+
+async function run(button, fn) {
+  button.disabled = true;
+  try { await fn(); } catch (e) { show(`${e.code ?? e.name}: ${e.message}`); }
+  button.disabled = false;
+}
+
+async function list() {
+  const { certificates } = await sm.certificates();
+  $("cert").length = 1;
+  for (const c of certificates) $("cert").add(new Option(`${c.subject} (${c.issuer})`, c.id));
+  show(certificates.length ? certificates : "Sertifika bulunamadı. Token takılı mı?");
+}
+
+$("list").onclick = () => run($("list"), list);
+
+$("sign").onclick = () => run($("sign"), async () => {
+  const files = [...$("file").files];
+  const documents = files.length
+    ? await Promise.all(files.map((f) => SignMate.document(f.name, f)))
+    : [await SignMate.document("metin.txt", $("text").value)];
+  const f = $("format").value, attached = f === "attached";
+  const r = await sm.sign({
+    documents, attached,
+    format: attached ? "cades" : f,
+    ...($("cert").value && { certificateId: $("cert").value }),
+  });
+  $("links").replaceChildren(...r.signatures.map((s) => {
+    const a = document.createElement("a");
+    a.download = s.name + (f === "raw" ? ".sig" : attached ? ".p7m" : ".p7s");
+    a.href = URL.createObjectURL(new Blob([SignMate.fromBase64(s.signature)]));
+    a.textContent = `İndir: ${a.download}`;
+    const p = document.createElement("p");
+    p.append(a);
+    return p;
+  }));
+  show(r);
+});
+
+sm.available().then((ok) => { $("status").textContent = ok ? "Ajan çalışıyor." : "Ajana ulaşılamıyor."; });
+</script>
+</body>
+</html>
