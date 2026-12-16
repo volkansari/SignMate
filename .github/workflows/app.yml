@@ -38,8 +38,15 @@ jobs:
       - run: flutter pub get
       - if: matrix.name == 'linux'
         run: |
-          flutter analyze
-          OPENSSL=/usr/bin/openssl flutter test
+          # Bulgular çalıştırma sayfasında ek açıklama olarak da görünsün.
+          failed=0
+          flutter analyze > /tmp/analyze 2>&1 || failed=1
+          OPENSSL=/usr/bin/openssl flutter test > /tmp/test 2>&1 || failed=1
+          cat /tmp/analyze /tmp/test
+          if [ $failed = 1 ]; then
+            grep -hE '(info|warning|error) [•-]|\[E\]|Error:|Expected:|Actual:' /tmp/analyze /tmp/test | head -10 | sed 's/^ */::error::/'
+            exit 1
+          fi
       - run: flutter build ${{ matrix.build }}
       - uses: actions/upload-artifact@v7
         with: { name: "app-${{ matrix.name }}", path: "${{ matrix.out }}", if-no-files-found: error }
