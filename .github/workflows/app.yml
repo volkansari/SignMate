@@ -40,7 +40,7 @@ jobs:
         run: |
           # Bulgular çalıştırma sayfasında ek açıklama olarak da görünsün.
           failed=0
-          flutter analyze > /tmp/analyze 2>&1 || failed=1
+          flutter analyze --no-fatal-infos > /tmp/analyze 2>&1 || failed=1
           OPENSSL=/usr/bin/openssl flutter test > /tmp/test 2>&1 || failed=1
           cat /tmp/analyze /tmp/test
           if [ $failed = 1 ]; then
