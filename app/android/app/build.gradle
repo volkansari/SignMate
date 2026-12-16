@@ -1,0 +1,66 @@
+plugins {
+    id "com.android.application"
+    id "kotlin-android"
+    // Flutter eklentisi Android ve Kotlin eklentilerinden sonra gelmelidir.
+    id "dev.flutter.flutter-gradle-plugin"
+}
+
+// MA3 API lisansı gereği depoda yoktur: libs/*.jar, assets/lisans.xml, assets/MA3-LISANS.txt
+def ma3 = file(System.getenv("MA3_DIR") ?: "$rootDir/ma3")
+
+android {
+    namespace = "io.github.volkansari.signmate"
+    compileSdk = 35
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+
+    defaultConfig {
+        applicationId = "io.github.volkansari.signmate"
+        minSdk = 26
+        targetSdk = 34
+        versionCode = flutter.versionCode
+        versionName = flutter.versionName
+    }
+
+    sourceSets {
+        main.assets.srcDir("$ma3/assets")
+    }
+
+    packagingOptions {
+        resources.excludes += "META-INF/**"
+    }
+
+    buildTypes {
+        release {
+            // Yayın için kendi imza anahtarınızı tanımlayın; şimdilik hata ayıklama anahtarı.
+            signingConfig = signingConfigs.debug
+            // MA3 yansıma kullanır ve eksik sınıflara başvurur; R8 ile küçültülmez.
+            minifyEnabled = false
+            shrinkResources = false
+        }
+    }
+}
+
+dependencies {
+    implementation(fileTree(dir: "$ma3/libs", include: ["*.jar"]))
+}
+
+tasks.named("preBuild") {
+    doFirst {
+        def jars = file("$ma3/libs").list()?.toList() ?: []
+        def missing = ["akiscif", "acssmc", "ma3api-smartcard-android"].findAll { n -> !jars.any { it.startsWith(n) } }
+        missing += ["assets/lisans.xml", "assets/MA3-LISANS.txt"].findAll { !file("$ma3/$it").isFile() }
+        if (missing) throw new GradleException("MA3 API eksik ($ma3, bkz. app/README.md): " + missing.join(", "))
+    }
+}
+
+flutter {
+    source = "../.."
+}

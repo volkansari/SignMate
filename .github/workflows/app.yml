@@ -1,0 +1,45 @@
+name: app
+
+on:
+  push:
+    paths: ["app/**", ".github/workflows/app.yml"]
+  pull_request:
+    paths: ["app/**", ".github/workflows/app.yml"]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: app
+    shell: bash
+
+# Android burada derlenmez: MA3 API lisansı gereği depoda yoktur (bkz. app/README.md).
+jobs:
+  build:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: windows, os: windows-latest, build: "windows --release", out: app/build/windows/x64/runner/Release }
+          - { name: linux, os: ubuntu-24.04, build: "linux --release", out: app/build/linux/x64/release/bundle }
+          - { name: macos, os: macos-latest, build: "macos --release", out: app/build/macos/Build/Products/Release }
+          # Apple imzası olmadan: derlemeyi doğrular, cihaza kurulamaz.
+          - { name: ios, os: macos-latest, build: "ios --release --no-codesign", out: app/build/ios/iphoneos }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: subosito/flutter-action@v2
+        with: { channel: stable }
+      - if: matrix.name == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev
+      - run: flutter pub get
+      - if: matrix.name == 'linux'
+        run: |
+          flutter analyze
+          OPENSSL=/usr/bin/openssl flutter test
+      - run: flutter build ${{ matrix.build }}
+      - uses: actions/upload-artifact@v7
+        with: { name: "app-${{ matrix.name }}", path: "${{ matrix.out }}", if-no-files-found: error }
